@@ -77,7 +77,7 @@ export interface GameApi {
   counts(): Counts
   /** the leaf's words: the player's own (own = true) stay until changed; otherwise the leaves take turns */
   setWords(own: string): void
-  /** the closed fan's pivot (CSS px), for the slap portal */
+  /** a point just above the closed fan (CSS px), for the slap portal */
   fanAt(): readonly [number, number]
   /** which leaf is showing: 0 the player's own words, 1–4 the built-in ones */
   leaf(): number
@@ -378,11 +378,44 @@ export function startGame(host: HTMLElement, hooks: GameHooks, opts: GameOpts): 
     // the tassel lags the guard
     tasV -= rad(v - theta) * 5
     lastPairs = p
+    const prev = theta
     theta = v
-    hist.push({ t: now, th: v })
-    while (hist.length > 2 && now - hist[0].t > 160) hist.shift()
+    const t = evNow()
+    hist.push({ t, th: v })
+    while (hist.length > 2 && t - hist[0].t > 160) hist.shift()
+    // a fling that carries the guard all the way to an end is a slap (or a snap), not a slow close
+    if (!anim) {
+      const w = omega()
+      if (v <= 1e-6 && prev > 1e-6 && w <= -SNAP_MIN) {
+        sound.slap(Math.min(3, pairsOpen(prev)))
+        tasV += 4
+        landSlap()
+        return
+      }
+      if (v >= FULL - 1e-6 && prev < FULL - 1e-6 && w >= SNAP_MIN) {
+        sound.snap(1)
+        tasV -= 4
+        if (!REDUCED) settle = { from: OVERSHOOT, t0: now }
+        wasOpen = false
+        checkEnds(1)
+        return
+      }
+    }
     checkEnds()
   }
+
+  /** the slap landed: the desk jumps, the lid rattles, it counts */
+  function landSlap() {
+    if (!REDUCED) settle = { from: -OVERSHOOT, t0: now }
+    counts.slaps++
+    slapJump = now
+    lidAt = now
+    wasClosed = false
+    checkEnds(1)
+  }
+
+  /** input time: the real clock (several pointer events can arrive inside one frame), the virtual one in stills */
+  const evNow = () => (SHOT ? now : performance.now() - t0)
 
   function checkEnds(how: 0 | 1 = 0) {
     if (theta >= FULL - 1e-6 && !wasOpen) {
@@ -407,7 +440,7 @@ export function startGame(host: HTMLElement, hooks: GameHooks, opts: GameOpts): 
 
   /** the mean angular speed over the last 80 ms (degrees a second) */
   function omega() {
-    const cut = now - 80
+    const cut = evNow() - 80
     let a = hist[0]
     for (const h of hist) if (h.t <= cut) a = h
     const b = hist[hist.length - 1]
@@ -445,14 +478,9 @@ export function startGame(host: HTMLElement, hooks: GameHooks, opts: GameOpts): 
         const k = anim.kind
         theta = anim.to
         anim = null
-        if (!REDUCED) settle = { from: k === 'snap' ? OVERSHOOT : -OVERSHOOT, t0: now }
-        if (k === 'slap') {
-          counts.slaps++
-          slapJump = now
-          lidAt = now
-          wasClosed = false
-          checkEnds(1)
-        } else {
+        if (k === 'slap') landSlap()
+        else {
+          if (!REDUCED) settle = { from: OVERSHOOT, t0: now }
           wasOpen = false
           checkEnds(1)
         }
@@ -1400,7 +1428,8 @@ export function startGame(host: HTMLElement, hooks: GameHooks, opts: GameOpts): 
       leafNo = own ? 0 : Math.max(1, leafNo)
       bakeLeafNow()
     },
-    fanAt: () => [L.px, L.py],
+    // just above the closed fan, which lies along the fixed guard
+    fanAt: () => [L.px + Math.sin(rad(LEFT)) * 110 * L.fk, L.py - Math.cos(rad(LEFT)) * 110 * L.fk - 34 * L.k],
     leaf: () => leafNo,
     snapshot() {
       const c = document.createElement('canvas')
