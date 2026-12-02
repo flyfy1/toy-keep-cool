@@ -1303,6 +1303,8 @@ export function startGame(host: HTMLElement, hooks: GameHooks, opts: GameOpts): 
         dragArc(150, LEFT + 2, LEFT + FULL + 6, 1400)
         run(600)
         break
+      // the link preview: the half-open fan, 莫生 (seo.py's OG hook)
+      case 'og':
       case 'half': {
         // the middle of the leaf's half window (recomputed from the upright layout), on a pair boundary if one is inside
         let target = enAlt ? Number(enAlt) : half ? Math.round((half.from + half.to) / 2) : 70
