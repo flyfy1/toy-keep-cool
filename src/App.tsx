@@ -11,6 +11,9 @@ import { act, startAnalytics, track } from './analytics'
 import { sound } from './sound'
 
 let booted = false
+/** the picture for the card: the open fan with the tags in the air, 0.25 s after the gust that clears the desk
+ *  (dropped when the words change, so the card never shows an old leaf) */
+let clearSnap: HTMLCanvasElement | null = null
 
 const Q = new URLSearchParams(location.search)
 const SHOT = Q.get('shot')
@@ -133,7 +136,7 @@ export default function App() {
     let opens = 0
     let clears = 0
     /** the picture for the card: the open fan with the tags in the air, 0.25 s after the gust that clears the desk */
-    let clearSnap: HTMLCanvasElement | null = null
+    clearSnap = null
     const data = () => ({ c: clearedCell.get(), o: opens, s: slaps })
     const peak = (quiet = false) => {
       if (SHOT || !api.current) return
@@ -279,6 +282,7 @@ export default function App() {
     const w = leafWords(value)
     stats.words = w ? [w] : []
     api.current?.setWords(w)
+    clearSnap = null
     window.clearTimeout(urlTimer.current)
     urlTimer.current = window.setTimeout(() => syncWordsToUrl(stats.words || []), 300)
     // only the length goes to GA, never the words
