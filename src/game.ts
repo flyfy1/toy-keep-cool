@@ -305,6 +305,8 @@ export function startGame(host: HTMLElement, hooks: GameHooks, opts: GameOpts): 
   let stroke: { dir: number; travel: number; t0: number; y: number } | null = null
   let gustsSinceClear = 0
   let wind = 0
+  /** 0 on the desk, 1 held up and waving: the shadow falls further away */
+  let lifted = 0
 
   // the tassel: an angle from straight down, and its speed
   let tas = 0.45
@@ -670,8 +672,9 @@ export function startGame(host: HTMLElement, hooks: GameHooks, opts: GameOpts): 
     const [sx, sy] = L.slots[slot]
     const r = rng(SEED * 31 + tagIx * 7 + slot)
     const b = bakeTag(text, L.dpr * L.k, tagMaxW(mum), 7 + slot, mum)
-    const hx = clamp(sx + (r() - 0.5) * 16 * L.k, b.tag.w * L.k * 0.5 + 6, L.W - b.tag.w * L.k * 0.5 - 6)
-    const hy = sy + (r() - 0.5) * 10 * L.k
+    // Mum's lands in the middle of the desk, over whatever is there
+    const hx = mum ? L.W / 2 : clamp(sx + (r() - 0.5) * 16 * L.k, b.tag.w * L.k * 0.5 + 6, L.W - b.tag.w * L.k * 0.5 - 6)
+    const hy = mum ? L.slots[2][1] + 4 * L.k : sy + (r() - 0.5) * 10 * L.k
     const hr = rad((r() - 0.5) * 8)
     tags.push({ text, mum, spr: b.tag, sh: b.shadow, x: hx + (r() - 0.5) * 50 * L.k, y: -40 * L.k, r: hr * 3, hx, hy, hr, slot, st: 'in', t: now, vx: 0, vy: 0, vr: 0, lift: 1, sum: 0, at: now })
   }
@@ -733,12 +736,13 @@ export function startGame(host: HTMLElement, hooks: GameHooks, opts: GameOpts): 
         t.vy *= f
         t.vr *= f
         t.lift *= Math.exp(-dt * 3.2)
-        if (t.mum && age > 220) {
-          const p = Math.min(1, dt * 7)
+        if (t.mum && age > 120) {
+          // it lifts, hangs, and drops straight back where it was
+          const p = Math.min(1, dt * 12)
           t.x += (t.hx - t.x) * p
           t.y += (t.hy - t.y) * p
           t.r += (t.hr - t.r) * p
-          t.lift *= Math.exp(-dt * 3)
+          t.lift *= Math.exp(-dt * 7)
         }
         if (t.lift < 0.04) {
           t.lift = 0
@@ -832,6 +836,7 @@ export function startGame(host: HTMLElement, hooks: GameHooks, opts: GameOpts): 
     }
     squash = REDUCED ? 1 : 1 - 0.14 * clamp(Math.abs(waveVy) / 900 / k, 0, 1)
     wind *= Math.exp(-dt * 1.6)
+    lifted += ((mode.k === 'wave' ? 1 : 0) - lifted) * Math.min(1, dt * 10)
     // the tassel: a damped pendulum about its rest, pushed by the fan
     tasV += (-(tas - 0.45) * 38 - tasV * 3.2 + (waveVy / 900) * (mode.k === 'wave' ? 2 : 0)) * dt
     tas += tasV * dt
@@ -927,7 +932,8 @@ export function startGame(host: HTMLElement, hooks: GameHooks, opts: GameOpts): 
     g.scale(L.fk, L.fk)
     // the shadow on the mat, 8 px down and right, under the open part; and under the sticks
     g.save()
-    g.translate(8, 8)
+    g.translate(8 + lifted * 16, 8 + lifted * 22)
+    g.globalAlpha = 1 - lifted * 0.35
     if (th > 0.2) {
       g.save()
       sector(g, LEFT - 2, aT + 1, 0, R_OUT + 20)
@@ -949,6 +955,33 @@ export function startGame(host: HTMLElement, hooks: GameHooks, opts: GameOpts): 
     g.restore()
     // the inner ribs: rib i sits at the right edge of pair i; closed pairs' ribs lie under the travelling guard
     for (let i = 1; i < PAIRS; i++) stick(ribs[i], LEFT + Math.min(i * PAIR_DEG, th))
+    // a fast wave smears: two faint copies of the leaf trailing behind it, and the air it pushes, ahead of it
+    const sp = clamp(Math.abs(waveVy) / (700 * L.k), 0, 1)
+    if (k > 0 && sp > 0.15 && !REDUCED) {
+      const dir = Math.sign(waveVy) / L.fk
+      for (let i = 2; i >= 1; i--) {
+        g.save()
+        g.globalAlpha = (0.32 * sp) / i
+        g.translate(0, -dir * 9 * i * sp)
+        sector(g, LEFT, LEFT + k * PAIR_DEG, R_IN - 1, R_OUT + 1)
+        g.clip()
+        g.drawImage(leafC, LEAF_BOX.x0, LEAF_BOX.y0, LEAF_BOX.w, LEAF_BOX.h)
+        g.restore()
+      }
+      g.save()
+      g.strokeStyle = `rgba(246,238,220,${0.3 * sp})`
+      g.lineCap = 'round'
+      for (let i = 0; i < 5; i++) {
+        const a0 = LEFT + 12 + i * 26
+        const r = R_OUT + 12 + (i % 2) * 9
+        const off = dir > 0 ? 18 : 0
+        g.lineWidth = 1.6 - (i % 2) * 0.6
+        g.beginPath()
+        g.arc(0, off, r, rad(a0) - Math.PI / 2, rad(a0 + 16) - Math.PI / 2)
+        g.stroke()
+      }
+      g.restore()
+    }
     // the open pairs: the baked leaf, clipped
     if (k > 0) {
       g.save()
@@ -1215,7 +1248,7 @@ export function startGame(host: HTMLElement, hooks: GameHooks, opts: GameOpts): 
         }
         run(1000 / 60)
         move(2, p.x, y + dir * 8 * L.k)
-        run(110)
+        run(70)
         break
       }
       case 'mum': {

@@ -54,7 +54,7 @@ export function leafKind(glyphs: string[], ja: boolean): LeafKind {
 }
 
 function fontFor(kind: LeafKind, size: number) {
-  if (kind === 'cjk') return `${size}px "${BRUSH}", "Kaiti SC", "STKaiti", "KaiTi", "Kaiti", "BiauKai", serif`
+  if (kind === 'cjk') return `${size}px "${BRUSH}", "Kaiti SC", "STKaiti", "KaiTi", "Kaiti", "BiauKai", "Songti SC", "STSong", "Noto Serif SC", "Noto Serif CJK SC", "Source Han Serif SC", serif`
   if (kind === 'ja') return `600 ${size}px "Klee", "YuKyokasho", "Yu Kyokasho", "Hiragino Mincho ProN", "Yu Mincho", "Noto Serif JP", serif`
   return `italic 700 ${size}px Georgia, "Times New Roman", "Noto Serif", serif`
 }
@@ -91,7 +91,13 @@ export function glyphLayout(glyphs: string[], kind: LeafKind, measure: (font: st
     foot = RC - size * 0.47
   }
   const delta = (Math.atan(halfW / foot) * 180) / Math.PI + 0.5
-  return { size, angles: glyphs.map((_, i) => LEFT + (FULL * (i + 1)) / m - 6 - delta) }
+  // the left guard covers about 3 degrees of the leaf
+  const CLEAR = 3
+  if (FULL / m - 6 - 2 * delta >= CLEAR) return { size, angles: glyphs.map((_, i) => LEFT + (FULL * (i + 1)) / m - 6 - delta) }
+  // a long Latin leaf (KEEP COOL): the first slot is too narrow for an upright letter, so the letters are spread
+  // evenly between the guards instead; each lands a few degrees after its nominal threshold, never before it
+  const step = (FULL - 2 * CLEAR - 2 * delta) / Math.max(1, m - 1)
+  return { size, angles: glyphs.map((_, i) => LEFT + CLEAR + delta + i * step) }
 }
 
 function inkLayer(glyphs: string[], kind: LeafKind, S: number, R: () => number) {
@@ -934,7 +940,8 @@ export function bakeTag(text: string, S: number, maxW: number, seed: number, hea
   let widest = 0
   for (const t of tokens) {
     const w = probe.measureText(t.s).width
-    if (x + w > maxW - padX * 2 && x > 0 && t.s !== ' ') {
+    // closing punctuation never starts a line
+    if (x + w > maxW - padX * 2 && x > 0 && t.s !== ' ' && !/^[，。！？、：；」』》）,.!?:;)]/.test(t.s)) {
       lines.push([])
       x = 0
       if (t.s.trim() === '') continue

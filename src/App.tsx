@@ -45,6 +45,7 @@ export default function App() {
   const [touched, setTouched] = useState(false)
   const [line, setLine] = useState<Line | null>(null)
   const [cleared, setCleared] = useState(0)
+  const [card, setCard] = useState('')
   const urlTimer = useRef(0)
 
   useEffect(() => {
@@ -84,6 +85,14 @@ export default function App() {
       host.current!,
       {
         onReady() {
+          if (SHOT === 'card') {
+            void import('./card').then(async (m) => {
+              const cd = await m.makeCard('fan', { snap: g.snapshot(), data: { c: 7, o: 3, s: 2 } })
+              setCard(cd.url)
+              document.body.dataset.ready = '1'
+            })
+            return
+          }
           document.body.dataset.ready = '1'
         },
         onFirst() {
@@ -183,7 +192,7 @@ export default function App() {
           </div>
         </>
       )}
-      {line && !OG && (
+      {line && !OG && SHOT !== 'card' && (
         <div key={line.id} style={SHOT ? { animation: 'none' } : { animationDuration: `${line.ms}ms` }} className="fan-line pointer-events-none fixed inset-x-0 top-[84px] z-10 flex justify-center px-6 select-none">
           <span className="max-w-[320px] text-balance rounded-2xl bg-[#1E211D]/82 px-3.5 py-1.5 text-center text-[15px] font-medium leading-snug tracking-wide text-[#F6EEDC] shadow-[0_4px_14px_rgba(0,0,0,.3)] backdrop-blur-sm">
             {line.text}
@@ -191,6 +200,7 @@ export default function App() {
         </div>
       )}
       {(!SHOT || Q.has('hint')) && <Hint text={t('hint_fan')} hidden={touched} />}
+      {card && <img src={card} alt="" className="fixed inset-0 z-30 m-auto max-h-full max-w-full bg-[#262B25] object-contain" />}
       {UI && <MoreMenu current="fan" />}
     </>
   )
