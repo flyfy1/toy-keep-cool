@@ -4,7 +4,7 @@
 // Fan coordinates: the pivot is the origin, angles are degrees clockwise from straight up, a point at radius r and
 // angle a is (r sin a, −r cos a). The leaf is baked fully open, once per leaf, with its pleats (lit and shaded
 // faces, valley and ridge lines) on top of the ink, so the characters change tone at every fold.
-import { FULL, LEFT, PAIRS, PAIR_DEG, rng } from './model'
+import { FULL, LEFT, PAIRS, PAIR_DEG, layoutGlyphs, rng } from './model'
 
 export interface Spr {
   c: HTMLCanvasElement
@@ -62,63 +62,35 @@ function fontFor(kind: LeafKind, size: number) {
 /** the baked leaf's box, design units about the pivot */
 export const LEAF_BOX = { x0: -184, y0: -196, w: 368, h: 176 }
 
-/** the centre radius of the writing */
-const RC = 148
-
-/**
- * Where each glyph sits. Glyph g of m is complete at θ = 140 g / m − 6 (model.ts), so its right edge is put exactly
- * there: its centre is that angle less δ, the half-width it subtends at its lowest point (an upright character is
- * widest in angle at its foot). Spacing stays even (140 / m), and the next glyph's ink starts as late as it can, so a
- * fan stopped in the half window shows the half and nothing of the next character (θ = 110 shows 莫生, not a sliver
- * of 气).
- */
-export function glyphLayout(glyphs: string[], kind: LeafKind, measure: (font: string, ch: string) => number) {
-  const m = glyphs.length
-  let size: number
-  let halfW: number
-  let foot: number
-  if (kind === 'latin') {
-    // a heavy serif italic, as big as the narrowest slot allows
-    const slot = RC * rad(FULL / m) * 0.84
-    size = 52
-    const widest = Math.max(1, ...glyphs.map((ch) => measure(fontFor(kind, size), ch)))
-    size = Math.max(16, Math.min(52, Math.floor((size * slot) / widest)))
-    halfW = (widest * size) / 52 / 2
-    foot = RC - size * 0.36
-  } else {
-    size = m <= 2 ? 66 : m === 3 ? 60 : 50
-    halfW = size * 0.47
-    foot = RC - size * 0.47
-  }
-  const delta = (Math.atan(halfW / foot) * 180) / Math.PI + 0.5
-  // the left guard covers about 3 degrees of the leaf
-  const CLEAR = 3
-  if (FULL / m - 6 - 2 * delta >= CLEAR) return { size, angles: glyphs.map((_, i) => LEFT + (FULL * (i + 1)) / m - 6 - delta) }
-  // a long Latin leaf (KEEP COOL): the first slot is too narrow for an upright letter, so the letters are spread
-  // evenly between the guards instead; each lands a few degrees after its nominal threshold, never before it
-  const step = (FULL - 2 * CLEAR - 2 * delta) / Math.max(1, m - 1)
-  return { size, angles: glyphs.map((_, i) => LEFT + CLEAR + delta + i * step) }
+/** the glyph boxes for a leaf (model.ts layoutGlyphs), measuring Latin in the leaf's face */
+export function glyphLayout(glyphs: string[], kind: LeafKind) {
+  const probe = document.createElement('canvas').getContext('2d')!
+  return layoutGlyphs(glyphs, kind === 'latin', (size) => {
+    probe.font = fontFor(kind, size)
+    return Math.max(...glyphs.map((ch) => probe.measureText(ch).width))
+  })
 }
 
 function inkLayer(glyphs: string[], kind: LeafKind, S: number, R: () => number) {
   const { c, g } = mk(LEAF_BOX.w, LEAF_BOX.h, S)
   g.translate(-LEAF_BOX.x0, -LEAF_BOX.y0)
-  const lay = glyphLayout(glyphs, kind, (font, ch) => {
-    g.font = font
-    return g.measureText(ch).width
-  })
+  const lay = glyphLayout(glyphs, kind)
   const size = lay.size
+  // each glyph's frame: at its place in the upper band, leaning with the leaf by at most TILT
+  const frame = (i: number) => {
+    const b = lay.boxes[i]
+    g.translate(b.x, b.y)
+    g.rotate(rad(b.t))
+  }
   g.font = fontFor(kind, size)
   g.fillStyle = '#1E1A16'
   g.textAlign = 'center'
   g.textBaseline = kind === 'latin' ? 'alphabetic' : 'middle'
-  const frames: { a: number; w: number }[] = []
+  const frames: number[] = []
   glyphs.forEach((ch, i) => {
     if (ch === ' ') return
-    const a = lay.angles[i]
     g.save()
-    g.rotate(rad(a))
-    g.translate(0, -RC)
+    frame(i)
     // a brush hand is not a typesetter: each character leans and sits a little differently
     g.rotate((R() - 0.5) * 0.07)
     // a loaded brush: the face's strokes, filled and thickened a little
@@ -130,14 +102,13 @@ function inkLayer(glyphs: string[], kind: LeafKind, S: number, R: () => number) 
     g.fillText(ch, dx, dy)
     g.strokeText(ch, dx, dy)
     g.restore()
-    frames.push({ a, w: g.measureText(ch).width })
+    frames.push(i)
   })
   // dry brush: three or four paper hairlines through each character, along the brush's travel, and a few broken ends
   g.globalCompositeOperation = 'destination-out'
-  for (const f of frames) {
+  for (const i of frames) {
     g.save()
-    g.rotate(rad(f.a))
-    g.translate(0, -RC)
+    frame(i)
     // three or four hairlines, close together, as one dry stroke would leave them: they show only where there is ink
     const n = 3 + Math.floor(R() * 2)
     const tilt = (R() - 0.5) * 0.3 - 0.12
@@ -164,7 +135,7 @@ function inkLayer(glyphs: string[], kind: LeafKind, S: number, R: () => number) 
   // the paper's tooth through the ink
   for (let i = 0; i < 900; i++) {
     const a = LEFT + R() * FULL
-    const r = RC - size * 0.6 + R() * size * 1.2
+    const r = lay.rc - size * 0.7 + R() * size * 1.4
     const [x, y] = polar(r, a)
     g.fillStyle = `rgba(0,0,0,${0.12 + R() * 0.25})`
     g.fillRect(x, y, 0.5 + R() * 0.6, 0.5 + R() * 0.6)
@@ -173,7 +144,7 @@ function inkLayer(glyphs: string[], kind: LeafKind, S: number, R: () => number) 
   g.globalCompositeOperation = 'source-atop'
   for (let i = 0; i < 26; i++) {
     const a = LEFT + R() * FULL
-    const r = RC + (R() - 0.5) * size
+    const r = lay.rc + (R() - 0.5) * size
     const [x, y] = polar(r, a)
     const rr = 6 + R() * 14
     const rg = g.createRadialGradient(x, y, 0, x, y, rr)

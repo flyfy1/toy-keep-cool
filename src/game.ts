@@ -7,10 +7,10 @@
 // (the left guard is fixed and pairs open in order), so the open part is the baked leaf clipped to its sector, and
 // only the one pair that is partly open is drawn squashed.
 // A `?shot=` still is the real model driven by one scripted pointer on a virtual clock, not hand-placed state.
-import { FULL, LEFT, PAIRS, PAIR_DEG, angleDelta, bearing, clamp, glyphAt, glyphsOf, gustStrength, halfWindow, pairsOpen, rng } from './model'
+import { FULL, LEFT, PAIRS, PAIR_DEG, angleDelta, bearing, clamp, glyphAt, glyphsOf, gustStrength, halfFromBoxes, pairsOpen, rng } from './model'
 import {
   FACE_DEG, LEAF_BOX, POT, R_IN, R_OUT, type LeafKind, type Spr, bakeFanShadow, bakeFelt, bakeGuard, bakeLeaf, bakePot, bakeRib, bakeRivet, bakeShells, bakeStack, bakeSteam,
-  bakeTag, bakeTassel, faceLit, leafKind, polar, rad, sector,
+  bakeTag, bakeTassel, faceLit, glyphLayout, leafKind, polar, rad, sector,
 } from './art'
 import { sound } from './sound'
 
@@ -53,6 +53,10 @@ export interface GameHooks {
   onHalf?(half: string, h: number): void
   /** the desk was cleared: tags that left at once, the gusts it took, how many clears this visit */
   onClear?(tags: number, gusts: number, clears: number): void
+  /** a gust (one stroke of the wave) */
+  onGust?(): void
+  /** the gust that sent the last tags on the desk flying (onClear follows when they are off screen) */
+  onClearing?(): void
   /** a tag left the screen */
   onTagGone?(): void
   /** the fifth tag: the lid rattles */
@@ -75,6 +79,8 @@ export interface GameApi {
   setWords(own: string): void
   /** the closed fan's pivot (CSS px), for the slap portal */
   fanAt(): readonly [number, number]
+  /** which leaf is showing: 0 the player's own words, 1–4 the built-in ones */
+  leaf(): number
   snapshot(): HTMLCanvasElement
   dispose(): void
 }
@@ -125,7 +131,7 @@ function layoutFor(W: number, H: number): Layout {
     const slots: [number, number][] = [
       [112, 152], [280, 186], [126, 236], [270, 280], [168, 322],
     ].map(([x, y]) => at(x, y))
-    return { W, H, dpr, px, py, fk: k, k, pot: { x: tx, y: ty, s: k }, shells: { x: sx, y: sy, s: k * 1.15 }, slots, desktop }
+    return { W, H, dpr, px, py, fk: k, k, pot: { x: tx, y: ty, s: k }, shells: { x: sx - 10 * k, y: sy - 6 * k, s: k * 1.75 }, slots, desktop }
   }
   // the same desk, more mat: the fan at 1.6x, centred
   const fk = Math.min(1.6, (H - 120) / 330, W / 520)
@@ -139,7 +145,7 @@ function layoutFor(W: number, H: number): Layout {
   return {
     W, H, dpr, px, py, fk, k,
     pot: { x: Math.max(110 * k, W / 2 - half - 150 * k), y: H - 120 * k, s: k * 1.3 },
-    shells: { x: Math.min(W - 80 * k, W / 2 + half + 140 * k), y: H - 110 * k, s: k * 1.3 },
+    shells: { x: Math.min(W - 80 * k, W / 2 + half + 140 * k), y: H - 110 * k, s: k * 1.7 },
     slots, desktop,
   }
 }
@@ -204,6 +210,10 @@ export function startGame(host: HTMLElement, hooks: GameHooks, opts: GameOpts): 
     return { c, g: c.getContext('2d', { alpha })! }
   }
   const desk = mkCanvas(false)
+  /** the fan alone: redrawn only when it moves (the gate's 4x throttle dropped frames re-rastering it every frame) */
+  const fanL = mkCanvas()
+  /** the tags lying still */
+  const tagsL = mkCanvas()
   const live = mkCanvas()
   live.c.style.touchAction = 'none'
 
@@ -227,7 +237,8 @@ export function startGame(host: HTMLElement, hooks: GameHooks, opts: GameOpts): 
   let leafNo = opts.own ? 0 : clamp(Math.round(opts.leaf) || 1, 1, 4)
   let glyphs: string[] = []
   let kind: LeafKind = 'cjk'
-  let half: ReturnType<typeof halfWindow> = null
+  let half: ReturnType<typeof halfFromBoxes> = null
+  let leafVersion = 0
 
   function leafText() {
     return leafNo === 0 && words ? words : opts.leaves[(Math.max(1, leafNo) - 1) % opts.leaves.length]
@@ -235,7 +246,9 @@ export function startGame(host: HTMLElement, hooks: GameHooks, opts: GameOpts): 
   function bakeLeafNow() {
     glyphs = glyphsOf(leafText())
     kind = leafKind(glyphs, opts.ja)
-    half = halfWindow(glyphs)
+    // the half window from where the glyphs actually sit (model.ts layoutGlyphs)
+    half = halfFromBoxes(glyphs, glyphLayout(glyphs, kind).boxes)
+    leafVersion++
     leafC = bakeLeaf(glyphs, kind, S, SEED + leafNo)
   }
   function bakeAll() {
@@ -249,7 +262,9 @@ export function startGame(host: HTMLElement, hooks: GameHooks, opts: GameOpts): 
     guardR = bakeGuard(S, 4)
     rivet = bakeRivet(S)
     tassel = bakeTassel(S)
+    // every stack size up front: a snap passes through all of them in a few frames
     stacks = []
+    for (let n = 1; n <= PAIRS; n++) stacks[n] = bakeStack(n, S)
     pot = bakePot(L.dpr * L.pot.s)
     steamSpr = bakeSteam(L.dpr * L.pot.s)
     shellSpr = bakeShells(L.dpr * L.shells.s)
@@ -265,10 +280,14 @@ export function startGame(host: HTMLElement, hooks: GameHooks, opts: GameOpts): 
   function paintDesk() {
     desk.c.style.width = `${L.W}px`
     desk.c.style.height = `${L.H}px`
-    live.c.width = Math.ceil(L.W * L.dpr)
-    live.c.height = Math.ceil(L.H * L.dpr)
-    live.c.style.width = `${L.W}px`
-    live.c.style.height = `${L.H}px`
+    for (const l of [live, fanL, tagsL]) {
+      l.c.width = Math.ceil(L.W * L.dpr)
+      l.c.height = Math.ceil(L.H * L.dpr)
+      l.c.style.width = `${L.W}px`
+      l.c.style.height = `${L.H}px`
+    }
+    fanKey = ''
+    restKey = ''
     const worn = L.desktop ? { x: L.px - 40 * L.fk, y: L.py - 90 * L.fk, r: 260 * L.fk } : { x: L.px - 50 * L.fk, y: L.py - 80 * L.fk, r: 230 * L.fk }
     bakeFelt(desk.c, L.W, L.H, L.dpr, worn)
     const g = desk.g
@@ -333,7 +352,7 @@ export function startGame(host: HTMLElement, hooks: GameHooks, opts: GameOpts): 
     const r = rng(SEED * 13 + 5)
     for (let i = 0; i < 12; i++) {
       const a = r() * Math.PI * 2
-      const d = Math.sqrt(r()) * 13
+      const d = Math.sqrt(r()) * 15
       shells.push({ x: Math.cos(a) * d * 1.25, y: Math.sin(a) * d * 0.85, r: r() * Math.PI * 2, v: Math.floor(r() * 8), vx: 0, vy: 0, vr: 0, z: 0 })
     }
   }
@@ -638,7 +657,10 @@ export function startGame(host: HTMLElement, hooks: GameHooks, opts: GameOpts): 
         sound.tagLeave()
       } else t.st = 'air'
     }
+    hooks.onGust?.()
     if (!onDesk) hooks.onWaveEmpty?.()
+    // this gust sent every tag on the desk off: the clearing one
+    else if (!deskTags()) hooks.onClearing?.()
     if (!shellsGone) {
       shellSum += s
       for (const sh of shells) sh.z = Math.max(sh.z, 1.5 * s)
@@ -842,13 +864,13 @@ export function startGame(host: HTMLElement, hooks: GameHooks, opts: GameOpts): 
     tas += tasV * dt
     // steam: one wisp with nothing on the desk, one more per tag
     const wisps = Math.min(6, 1 + deskTags())
-    puffAcc += dt * wisps * 2.4
+    puffAcc += dt * wisps * 1.5
     const s = L.pot.s
     while (puffAcc >= 1) {
       puffAcc -= 1
       const fromSpout = R() < 0.55
       const [ex, ey] = fromSpout ? POT.spout : POT.hole
-      puffs.push({ x: L.pot.x + ex * s, y: L.pot.y + ey * s, vx: (R() - 0.5) * 6, age: 0, life: 2.6 + R() * 1.4, v: Math.floor(R() * steamSpr.length), s: 0.6 + R() * 0.3, ph: R() * 6 })
+      puffs.push({ x: L.pot.x + ex * s, y: L.pot.y + ey * s, vx: (R() - 0.5) * 6, age: 0, life: 3 + R() * 1.4, v: Math.floor(R() * steamSpr.length), s: 0.75 + R() * 0.3, ph: R() * 6 })
     }
     for (const p of puffs) {
       p.age += dt
@@ -888,7 +910,9 @@ export function startGame(host: HTMLElement, hooks: GameHooks, opts: GameOpts): 
   let lastLidTick = -1
 
   // ---------------------------------------------------------------- drawing
-  const g = live.g
+  let g = live.g
+  let fanKey = ''
+  let restKey = ''
   const draw = (s: Spr, x: number, y: number, k: number) => g.drawImage(s.c, x - s.ox * k, y - s.oy * k, s.w * k, s.h * k)
 
   function drawShells() {
@@ -915,25 +939,39 @@ export function startGame(host: HTMLElement, hooks: GameHooks, opts: GameOpts): 
     g.restore()
   }
 
-  function drawFan() {
-    const th = clamp(theta, 0, FULL)
-    const k = pairsOpen(th)
-    const part = th - k * PAIR_DEG
-    const aT = LEFT + th
-    g.save()
-    g.translate(L.px, L.py + waveOff)
-    if (squash !== 1) {
-      const cy = -120 * L.fk
-      g.translate(0, cy)
-      g.scale(1, squash)
-      g.translate(0, -cy)
+  /** the fan at one opening angle, in its own frame (its shadow, and its body without the tassel), cached until θ or
+   *  the leaf changes: a wave or a settled fan only re-composites two images */
+  const FB = { x0: -212, y0: -212, w: 424, h: 240 }
+  const shadowC = document.createElement('canvas')
+  const bodyC = document.createElement('canvas')
+  let spriteKey = ''
+  function fanSprites(th: number) {
+    const key = `${th.toFixed(2)}|${leafVersion}|${S}`
+    if (key === spriteKey) return
+    spriteKey = key
+    const keep = g
+    const w = Math.ceil(FB.w * S)
+    const h = Math.ceil(FB.h * S)
+    for (const [c, paint] of [
+      [shadowC, paintShadow],
+      [bodyC, paintBody],
+    ] as const) {
+      if (c.width !== w || c.height !== h) {
+        c.width = w
+        c.height = h
+      }
+      g = c.getContext('2d')!
+      g.setTransform(1, 0, 0, 1, 0, 0)
+      g.clearRect(0, 0, w, h)
+      g.setTransform(S, 0, 0, S, -FB.x0 * S, -FB.y0 * S)
+      paint(th)
     }
-    g.rotate(rad(swing))
-    g.scale(L.fk, L.fk)
-    // the shadow on the mat, 8 px down and right, under the open part; and under the sticks
-    g.save()
-    g.translate(8 + lifted * 16, 8 + lifted * 22)
-    g.globalAlpha = 1 - lifted * 0.35
+    g = keep
+  }
+
+  /** the shadow on the mat under the open part, and under the sticks */
+  function paintShadow(th: number) {
+    const aT = LEFT + th
     if (th > 0.2) {
       g.save()
       sector(g, LEFT - 2, aT + 1, 0, R_OUT + 20)
@@ -952,36 +990,15 @@ export function startGame(host: HTMLElement, hooks: GameHooks, opts: GameOpts): 
       g.lineTo(x1, y1)
       g.stroke()
     }
-    g.restore()
+  }
+
+  /** ribs, leaf, the opening pair, the stack, the guards and the rivet */
+  function paintBody(th: number) {
+    const k = pairsOpen(th)
+    const part = th - k * PAIR_DEG
+    const aT = LEFT + th
     // the inner ribs: rib i sits at the right edge of pair i; closed pairs' ribs lie under the travelling guard
     for (let i = 1; i < PAIRS; i++) stick(ribs[i], LEFT + Math.min(i * PAIR_DEG, th))
-    // a fast wave smears: two faint copies of the leaf trailing behind it, and the air it pushes, ahead of it
-    const sp = clamp(Math.abs(waveVy) / (700 * L.k), 0, 1)
-    if (k > 0 && sp > 0.15 && !REDUCED) {
-      const dir = Math.sign(waveVy) / L.fk
-      for (let i = 2; i >= 1; i--) {
-        g.save()
-        g.globalAlpha = (0.32 * sp) / i
-        g.translate(0, -dir * 9 * i * sp)
-        sector(g, LEFT, LEFT + k * PAIR_DEG, R_IN - 1, R_OUT + 1)
-        g.clip()
-        g.drawImage(leafC, LEAF_BOX.x0, LEAF_BOX.y0, LEAF_BOX.w, LEAF_BOX.h)
-        g.restore()
-      }
-      g.save()
-      g.strokeStyle = `rgba(246,238,220,${0.3 * sp})`
-      g.lineCap = 'round'
-      for (let i = 0; i < 5; i++) {
-        const a0 = LEFT + 12 + i * 26
-        const r = R_OUT + 12 + (i % 2) * 9
-        const off = dir > 0 ? 18 : 0
-        g.lineWidth = 1.6 - (i % 2) * 0.6
-        g.beginPath()
-        g.arc(0, off, r, rad(a0) - Math.PI / 2, rad(a0 + 16) - Math.PI / 2)
-        g.stroke()
-      }
-      g.restore()
-    }
     // the open pairs: the baked leaf, clipped
     if (k > 0) {
       g.save()
@@ -1022,6 +1039,52 @@ export function startGame(host: HTMLElement, hooks: GameHooks, opts: GameOpts): 
     stick(guardL, LEFT)
     stick(guardR, aT)
     g.drawImage(rivet.c, -rivet.ox, -rivet.oy, rivet.w, rivet.h)
+  }
+
+  function drawFan() {
+    const th = clamp(theta, 0, FULL)
+    const k = pairsOpen(th)
+    fanSprites(th)
+    g.save()
+    g.translate(L.px, L.py + waveOff)
+    if (squash !== 1) {
+      const cy = -120 * L.fk
+      g.translate(0, cy)
+      g.scale(1, squash)
+      g.translate(0, -cy)
+    }
+    g.rotate(rad(swing))
+    g.scale(L.fk, L.fk)
+    // the shadow, 8 px down and right on the mat; further away and fainter while the fan is held up and waved
+    g.save()
+    g.translate(8 + lifted * 16, 8 + lifted * 22)
+    g.globalAlpha = 1 - lifted * 0.35
+    g.drawImage(shadowC, FB.x0, FB.y0, FB.w, FB.h)
+    g.restore()
+    // a fast wave smears: two faint copies trailing behind it, and the air it pushes, ahead of it
+    const sp = clamp(Math.abs(waveVy) / (700 * L.k), 0, 1)
+    if (k > 0 && sp > 0.15 && !REDUCED) {
+      const dir = Math.sign(waveVy) / L.fk
+      for (let i = 2; i >= 1; i--) {
+        g.globalAlpha = (0.32 * sp) / i
+        g.drawImage(bodyC, FB.x0, FB.y0 - dir * 9 * i * sp, FB.w, FB.h)
+      }
+      g.globalAlpha = 1
+      g.save()
+      g.strokeStyle = `rgba(246,238,220,${0.3 * sp})`
+      g.lineCap = 'round'
+      for (let i = 0; i < 5; i++) {
+        const a0 = LEFT + 12 + i * 26
+        const r = R_OUT + 12 + (i % 2) * 9
+        const off = dir > 0 ? 18 : 0
+        g.lineWidth = 1.6 - (i % 2) * 0.6
+        g.beginPath()
+        g.arc(0, off, r, rad(a0) - Math.PI / 2, rad(a0 + 16) - Math.PI / 2)
+        g.stroke()
+      }
+      g.restore()
+    }
+    g.drawImage(bodyC, FB.x0, FB.y0, FB.w, FB.h)
     // the tassel's cord, from the rivet, lying on the mat
     const len = 60
     const tx = Math.sin(tas - rad(swing)) * len
@@ -1045,7 +1108,7 @@ export function startGame(host: HTMLElement, hooks: GameHooks, opts: GameOpts): 
     g.setLineDash([])
     g.save()
     g.translate(tx, ty)
-    g.rotate(-(tas - rad(swing)) + Math.sin(now / 900) * 0.02)
+    g.rotate(-(tas - rad(swing)))
     g.save()
     g.translate(1.5, 2)
     g.globalAlpha = 0.25
@@ -1072,9 +1135,9 @@ export function startGame(host: HTMLElement, hooks: GameHooks, opts: GameOpts): 
     g.globalAlpha = 1
   }
 
-  function drawTags() {
+  function drawTags(resting: boolean) {
     // the ones on the desk first, the ones in the air over them
-    const order = [...tags].sort((a, b) => a.lift - b.lift)
+    const order = tags.filter((t) => (t.st === 'rest') === resting).sort((a, b) => a.lift - b.lift)
     const k = L.k
     for (const t of order) {
       const lift = t.lift
@@ -1098,12 +1161,32 @@ export function startGame(host: HTMLElement, hooks: GameHooks, opts: GameOpts): 
   const frameMs: number[] = []
   function render() {
     const t0 = performance.now()
+    // the fan: only when something about it changed
+    const key = `${theta.toFixed(2)}|${swing.toFixed(2)}|${waveOff.toFixed(1)}|${squash.toFixed(3)}|${tas.toFixed(3)}|${lifted.toFixed(3)}|${waveVy.toFixed(0)}|${leafVersion}`
+    if (key !== fanKey) {
+      fanKey = key
+      g = fanL.g
+      g.setTransform(L.dpr, 0, 0, L.dpr, 0, 0)
+      g.clearRect(0, 0, L.W, L.H)
+      drawFan()
+      g = live.g
+    }
     g.setTransform(L.dpr, 0, 0, L.dpr, 0, 0)
     g.clearRect(0, 0, L.W, L.H)
     drawShells()
-    drawFan()
+    // the tags lying still on the desk: their own layer, redrawn only when one lands, lifts or leaves
+    let rk = `${L.W}`
+    for (const t of tags) if (t.st === 'rest') rk += `|${t.text}@${t.x.toFixed(1)},${t.y.toFixed(1)},${t.r.toFixed(3)}`
+    if (rk !== restKey) {
+      restKey = rk
+      g = tagsL.g
+      g.setTransform(L.dpr, 0, 0, L.dpr, 0, 0)
+      g.clearRect(0, 0, L.W, L.H)
+      drawTags(true)
+      g = live.g
+    }
     drawPot()
-    drawTags()
+    drawTags(false)
     frameMs.push(performance.now() - t0)
     if (frameMs.length > 600) frameMs.shift()
   }
@@ -1221,8 +1304,12 @@ export function startGame(host: HTMLElement, hooks: GameHooks, opts: GameOpts): 
         run(600)
         break
       case 'half': {
-        // θ = 110 for 莫生气 (spec section 11), otherwise the middle of the leaf's half window (72 for KEEP COOL)
-        const target = enAlt ? Number(enAlt) : kind === 'cjk' && glyphs.length === 3 ? 110 : half ? Math.round((half.from + half.to) / 2) : 70
+        // the middle of the leaf's half window (recomputed from the upright layout), on a pair boundary if one is inside
+        let target = enAlt ? Number(enAlt) : half ? Math.round((half.from + half.to) / 2) : 70
+        if (!enAlt && half) {
+          const b = Math.round(target / PAIR_DEG) * PAIR_DEG
+          if (b > half.from + 1 && b < half.to - 1) target = b
+        }
         run(400)
         dragArc(150, LEFT + 2, LEFT + 2 + target, 1600)
         run(2400)
@@ -1312,12 +1399,15 @@ export function startGame(host: HTMLElement, hooks: GameHooks, opts: GameOpts): 
       bakeLeafNow()
     },
     fanAt: () => [L.px, L.py],
+    leaf: () => leafNo,
     snapshot() {
       const c = document.createElement('canvas')
       c.width = live.c.width
       c.height = live.c.height
       const x = c.getContext('2d')!
       x.drawImage(desk.c, 0, 0)
+      x.drawImage(fanL.c, 0, 0)
+      x.drawImage(tagsL.c, 0, 0)
       x.drawImage(live.c, 0, 0)
       return c
     },
@@ -1325,6 +1415,8 @@ export function startGame(host: HTMLElement, hooks: GameHooks, opts: GameOpts): 
       cancelAnimationFrame(raf)
       window.removeEventListener('resize', onResize)
       desk.c.remove()
+      fanL.c.remove()
+      tagsL.c.remove()
       live.c.remove()
     },
   }

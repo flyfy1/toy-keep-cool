@@ -256,6 +256,24 @@ export const IconSweep = () => (
   </svg>
 )
 
+/** hop: a tin frog from above, legs out, with a butterfly key on its back */
+export const IconHop = () => (
+  <svg {...S}>
+    <path d="M12 3.5c3.2 0 5 2.9 5 7.2S15 18.5 12 18.5s-5-3.5-5-7.8 1.8-7.2 5-7.2Z" />
+    <path d="M7.6 8.6 4.5 7.2 4 4.6M16.4 8.6l3.1-1.4.5-2.6M7.8 14.6 4.4 13.2l1 6.3M16.2 14.6l3.4-1.4-1 6.3" />
+    <path d="M10 13.2h4M10 13.2a1.2 1.2 0 1 0 0 .01M14 13.2a1.2 1.2 0 1 1 0 .01" />
+  </svg>
+)
+
+/** fog: a rounded window with one curved wiped stroke and a drop under it */
+export const IconFog = () => (
+  <svg {...S}>
+    <rect x="3.5" y="3" width="17" height="15" rx="3.2" />
+    <path d="M7 11.5c1.6-2.6 3.4-2.6 5 -.6s3.4 2 5-.9" />
+    <path d="M12 14.2v2.3M12 21a1.3 1.3 0 0 0 1.3-1.4c0-.9-1.3-2.3-1.3-2.3s-1.3 1.4-1.3 2.3A1.3 1.3 0 0 0 12 21Z" />
+  </svg>
+)
+
 /** The More menu's glyphs, live toys only (the others export their glyph for their own use). */
 export const TOY_ICONS: Record<LiveId, () => JSX.Element> = {
   charge: IconCharge,
@@ -285,4 +303,6 @@ export const TOY_ICONS: Record<LiveId, () => JSX.Element> = {
   stack: IconStack,
   blow: IconBlow,
   sweep: IconSweep,
+  hop: IconHop,
+  fog: IconFog,
 }

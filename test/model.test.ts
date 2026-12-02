@@ -2,7 +2,25 @@
 // windows (section 5) from the formula.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { complete, glyphAt, glyphsOf, halfWindow, pairOpen, pairsOpen, showing, ticksBetween } from '../src/model.ts'
+import { TILT, complete, glyphAt, glyphsOf, halfFromBoxes, halfWindow, layoutGlyphs, pairOpen, pairsOpen, showing, ticksBetween } from '../src/model.ts'
+
+// the lead's gate (2026-12-03): characters near upright, thresholds from where the glyphs sit
+test('upright layout: no glyph leans more than TILT, and every leaf keeps a findable half window', () => {
+  const widest = (s: number) => s * 0.8
+  for (const [leaf, latin] of [['莫生气', false], ['与我无关', false], ['怒らない', false], ['KEEP COOL', true], ['NOT MY JOB', true]] as const) {
+    const g = glyphsOf(leaf)
+    const L = layoutGlyphs(g, latin, widest)
+    for (const b of L.boxes) assert.ok(Math.abs(b.t) <= TILT + 1e-9, leaf)
+    // inside the leaf, clear of both guards
+    assert.ok(L.boxes[0].amin > -68 && L.boxes[g.length - 1].amax < 68, leaf)
+    const h = halfFromBoxes(g, L.boxes)!
+    assert.ok(h && h.to - h.from >= 10, `${leaf}: window ${h?.from}..${h?.to}`)
+  }
+  // 莫生 at θ = 90: 生 is complete and nothing of 气 shows beside the guard
+  const z = halfFromBoxes(glyphsOf('莫生气'), layoutGlyphs(glyphsOf('莫生气'), false, widest).boxes)!
+  assert.equal(z.half, '莫生')
+  assert.ok(z.from <= 90 && 90 < z.to)
+})
 
 const r1 = (v: number) => Math.round(v * 10) / 10
 
