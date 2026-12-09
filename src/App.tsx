@@ -88,12 +88,30 @@ function LineView() {
   )
 }
 
+/** CSS px from the bottom for the hint's lower edge. On a phone its default place (80 px from the bottom) is across
+ *  the teapot and the pile of melon-seed shells; it sits just above them (a longer hint grows upward, toward the
+ *  fan's tassel). A wide screen keeps the default. */
+const hintTopFor = (): number | undefined => {
+  // the same test and fit as game.ts layoutFor: the phone layout puts the teapot at design (86, 736) of 390 x 844
+  const W = window.innerWidth
+  const H = window.innerHeight
+  if (W >= 700 && W > H * 0.9) return undefined
+  const k = Math.min(W / 390, H / 844)
+  return Math.round(H - (Math.max(0, (H - 844 * k) / 2) + 708 * k))
+}
+
 export default function App() {
   const host = useRef<HTMLDivElement>(null)
   const api = useRef<GameApi | null>(null)
   const [initial] = useState(() => leafWords(wordsFromUrl(12)[0] || ''))
   const [text, setText] = useState(initial)
   const [touched, setTouched] = useState(false)
+  const [hintTop, setHintTop] = useState(hintTopFor)
+  useEffect(() => {
+    const on = () => setHintTop(hintTopFor())
+    window.addEventListener('resize', on)
+    return () => window.removeEventListener('resize', on)
+  }, [])
   const setLine = lineCell.set
   const [card, setCard] = useState('')
   const urlTimer = useRef(0)
@@ -310,7 +328,7 @@ export default function App() {
         </>
       )}
       <LineView />
-      {(!SHOT || Q.has('hint')) && <Hint text={t('hint_fan')} hidden={touched} />}
+      {(!SHOT || Q.has('hint')) && <Hint text={t('hint_fan')} hidden={touched} bottom={hintTop} />}
       {card && <img src={card} alt="" className="fixed inset-0 z-30 m-auto max-h-full max-w-full bg-[#262B25] object-contain" />}
       {UI && <MoreMenu current="fan" />}
     </>
