@@ -1,0 +1,40 @@
+{
+  "name": "Keep Cool · integ.life",
+  "short_name": "Keep Cool",
+  "description": "A folding fan on a felt desk mat, a clay teapot and a heap of seed shells. Relatives' questions drift down as paper tags: seeing anyone? what do you make a month? Spread the fan and it says 莫生气 (keep cool); stop halfway and it only says 莫生. Wave it and the questions blow off the desk. Slap it shut. Mum's message does not blow away. A tiny New Year toy, no sign-up.",
+  "lang": "en",
+  "start_url": "/",
+  "scope": "/",
+  "display": "fullscreen",
+  "orientation": "any",
+  "background_color": "#3A4038",
+  "theme_color": "#3A4038",
+  "categories": [
+    "games",
+    "entertainment",
+    "lifestyle"
+  ],
+  "icons": [
+    {
+      "src": "/favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml"
+    },
+    {
+      "src": "/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png"
+    },
+    {
+      "src": "/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    },
+    {
+      "src": "/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}
